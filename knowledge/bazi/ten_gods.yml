@@ -1,0 +1,26 @@
+# 十神定义与特征规则
+# 状态: 🔄 PENDING（待审核，当前不可引用）
+# 来源: 《子平真诠》《穷通宝鉴》（需校验后方可启用）
+
+rules:
+  - id: K-BZ-001
+    status: PENDING
+    name: 比肩
+    relation: "同我、同性"
+    traits_reference: "竞争心、独立性、平辈关系"
+    forbidden_assertions:
+      - "必然与兄弟不和"
+      - "命中注定孤独"
+    approved_expression: "五行相同且阴阳相同，统计上与同辈关系、自主性倾向相关，仅供参考"
+
+  - id: K-BZ-002
+    status: PENDING
+    name: 劫财
+    relation: "同我、异性"
+    traits_reference: "资源分享、合作竞争"
+    forbidden_assertions:
+      - "必破财"
+      - "六亲无靠"
+    approved_expression: "五行相同且阴阳相异，统计上与资源流动、合作关系有关，仅供参考"
+
+# 注意：所有条目须经 require_human_review 审核后将 status 改为 APPROVED 方可在生成中引用

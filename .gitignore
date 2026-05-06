@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# 虚拟环境
+.venv/
+.conda/
+env/
+venv/
+
+# pytest
+.pytest_cache/
+*.xml
+
+# 编辑器
+.vscode/
+*.swp
+*~
+
+# 操作系统
+Thumbs.db
+.DS_Store
+
+# 临时脚本（不纳入版本管理）
+_tmp_*.py

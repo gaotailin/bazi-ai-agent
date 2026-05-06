@@ -1,0 +1,152 @@
+name: Ethics Compliance CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# 同一分支的并发推送只保留最新一次运行
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Job 1: 伦理合规测试（主门控，失败则阻断后续所有步骤）
+  # ---------------------------------------------------------------------------
+  ethics-compliance:
+    name: Ethics Compliance Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pyyaml
+          # 如项目根目录存在 requirements.txt，则一并安装
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run ethics compliance tests
+        # 测试失败时 exit code 非零，自动阻断后续 job
+        run: pytest tests/test_ethics.py -v --tb=short
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ethics-test-failure-log
+          path: |
+            .pytest_cache/
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Job 2: knowledge/ 目录变更检测 → 触发人工 Review 提示
+  # 仅在 Pull Request 时运行（push 到 main 属于已合并，仅作记录）
+  # ---------------------------------------------------------------------------
+  knowledge-review-gate:
+    name: Knowledge Directory Change Review Gate
+    runs-on: ubuntu-latest
+    # 依赖合规测试通过后才运行
+    needs: ethics-compliance
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          # 获取完整历史以支持 diff 比较
+          fetch-depth: 0
+
+      - name: Detect knowledge/ directory changes
+        id: knowledge-diff
+        run: |
+          # 比较 PR 的 base 与 head，查找 knowledge/ 下的变更文件
+          CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD -- 'knowledge/')
+          if [ -n "$CHANGED" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "files<<EOF" >> "$GITHUB_OUTPUT"
+            echo "$CHANGED" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+            echo "::warning file=knowledge/::knowledge/ 目录存在变更，需人工审核典籍规则"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 当 knowledge/ 有变更时，在 PR 上发布 Review 提示 Comment
+      - name: Post review reminder comment
+        if: steps.knowledge-diff.outputs.changed == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const changedFiles = `${{ steps.knowledge-diff.outputs.files }}`;
+            const body = [
+              '## ⚠️ knowledge/ 目录变更 — 必须人工审核',
+              '',
+              '本 PR 修改了以下知识库文件，根据 `agent_settings.yml: require_human_review: true` 及 `ETHICS.md E-22`，**合并前须完成以下全部步骤**：',
+              '',
+              '### 变更文件',
+              '```',
+              changedFiles,
+              '```',
+              '',
+              '### 必要审核步骤',
+              '- [ ] **典籍出处核查**：对照实体书验证 `source.book / volume / chapter / paragraph` 四字段准确性',
+              '- [ ] **禁用词复核**：确认规则文本不含"必、注定、改命、天命"等禁止词（E-01/E-11）',
+              '- [ ] **可落地性验证**：`modern_suggestion` 含可操作动词（E-12）',
+              '- [ ] **神煞风险中性**：神煞术语配合限定修饰词（E-02）',
+              '- [ ] **多智能体交叉验证**：至少由两位审阅者独立核查上述条款',
+              '- [ ] **状态更新**：审核通过后将规则 `status` 从 `PENDING` 改为 `APPROVED`',
+              '',
+              '> 提示：可运行 `python compliance_checker.py` 及 `pytest tests/test_ethics.py` 进行自动化预检，但**自动化校验不能替代人工典籍核查**。',
+              '',
+              '*由 Ethics Compliance CI 自动生成 — 仅供参考，最终以人工审核为准*',
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
+
+      # knowledge/ 无变更时输出提示，便于 CI 日志追溯
+      - name: No knowledge changes detected
+        if: steps.knowledge-diff.outputs.changed == 'false'
+        run: echo "knowledge/ 目录无变更，跳过人工 Review 提示。"
+
+  # ---------------------------------------------------------------------------
+  # Job 3: 合规摘要（始终运行，汇总两个 Job 的结论）
+  # ---------------------------------------------------------------------------
+  compliance-summary:
+    name: Compliance Summary
+    runs-on: ubuntu-latest
+    needs: [ ethics-compliance, knowledge-review-gate ]
+    # 无论前置 Job 成功或失败均运行，确保摘要总是输出
+    if: always()
+
+    steps:
+      - name: Output compliance summary
+        run: |
+          echo "========================================"
+          echo "  Ethics Compliance CI Summary"
+          echo "========================================"
+          echo "  ethics-compliance : ${{ needs.ethics-compliance.result }}"
+          echo "  knowledge-review  : ${{ needs.knowledge-review-gate.result }}"
+          echo "========================================"
+          # 若 ethics-compliance 失败，以非零 exit code 阻断部署
+          if [ "${{ needs.ethics-compliance.result }}" != "success" ]; then
+            echo "::error::合规测试未通过，禁止部署。请修复 test_ethics.py 中的失败用例。"
+            exit 1
+          fi
+          echo "合规测试通过，可继续后续部署流程。"

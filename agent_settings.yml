@@ -1,0 +1,11 @@
+agent_settings:
+  auto_execute: false  # 禁止AI直接修改代码、执行任务
+  max_steps_per_task: 5 # 限制单次任务步数，避免AI过度操作
+  memory_share: false   # 禁止跨仓库共享记忆，防止知识污染
+  require_human_review: true  # 所有智能体产出强制人工审核
+  forbidden_domains:
+    - "宿命预测"
+    - "神煞断事"
+    - "具体流年吉凶"
+    - "合婚贵贱"
+    - "未成年人命运解读"
